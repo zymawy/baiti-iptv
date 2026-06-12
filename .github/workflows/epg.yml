@@ -1,0 +1,64 @@
+name: Build EPG & publish playlist
+
+on:
+  schedule:
+    - cron: "30 2 * * *" # daily ~05:30 AST
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["playlist/**", "scripts/**", ".github/workflows/epg.yml"]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Clone iptv-org/epg
+        run: git clone --depth 1 https://github.com/iptv-org/epg.git /tmp/epg
+
+      - name: Install epg dependencies
+        run: npm install
+        working-directory: /tmp/epg
+
+      - name: Build channels.xml from baiti.m3u
+        run: python3 scripts/build_epg_channels.py /tmp/epg > /tmp/epg/channels.xml
+
+      - name: Grab EPG
+        run: npm run grab --- --channels=channels.xml --maxConnections=10 --days=2
+        working-directory: /tmp/epg
+        continue-on-error: true
+
+      - name: Assemble site
+        run: |
+          mkdir -p public
+          cp playlist/baiti.m3u public/
+          cp /tmp/epg/guide.xml public/guide.xml || echo "no guide.xml produced"
+          ls -la public
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
